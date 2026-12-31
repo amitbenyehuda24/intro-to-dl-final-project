@@ -22,7 +22,10 @@ import sys
 import urllib.request
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageOps
+
+from augment import soften_night
 
 CODE_URL = ("https://raw.githubusercontent.com/mohwald/gandtr/HEAD/"
             "mdir/components/model/network/p2p_networks.py")
@@ -66,7 +69,8 @@ def to_night(model, img: Image.Image, device: str) -> Image.Image:
     return to_pil_image((y.float().cpu() * 0.5 + 0.5).clamp(0, 1))
 
 
-def convert_folder(src: Path, out: Path, convert, width: int, height: int) -> tuple[int, int]:
+def convert_folder(src: Path, out: Path, convert, width: int, height: int,
+                   tag: str = "night") -> tuple[int, int]:
     """Convert every photo under src. Returns (converted, failed)."""
     try:
         import pillow_heif
@@ -78,7 +82,7 @@ def convert_folder(src: Path, out: Path, convert, width: int, height: int) -> tu
     done = failed = 0
     for f in files:
         # the extension stays in the name so IMG_1.HEIC and IMG_1.JPG do not collide
-        target = out / f.relative_to(src).parent / f"{f.stem}_{f.suffix[1:].lower()}_night.jpg"
+        target = out / f.relative_to(src).parent / f"{f.stem}_{f.suffix[1:].lower()}_{tag}.jpg"
         if target.exists():
             continue
         try:
@@ -92,7 +96,7 @@ def convert_folder(src: Path, out: Path, convert, width: int, height: int) -> tu
         size = (width, height) if upright.height >= upright.width else (height, width)
         night = convert(ImageOps.fit(upright, size, Image.Resampling.LANCZOS))
         exif[ORIENTATION] = 1  # already upright
-        exif[SOFTWARE] = "synthetic night"
+        exif[SOFTWARE] = f"synthetic {tag}"
         target.parent.mkdir(parents=True, exist_ok=True)
         night.save(target, quality=93, exif=exif)
         done += 1
@@ -108,18 +112,41 @@ def main(argv=None) -> int:
     parser.add_argument("--width", type=int, default=576, help="multiple of 4")
     parser.add_argument("--height", type=int, default=768, help="multiple of 4")
     parser.add_argument("--cache", type=Path, default=Path.home() / ".cache" / "gandtr")
+    parser.add_argument("--soften", action="store_true",
+                        help="keep object colours and stop umbrellas and trees from glowing")
+    parser.add_argument("--reference", type=Path,
+                        help="folder of real night TRAINING photos (JPEG) that set the brightness, with --soften")
+    parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args(argv)
     if not args.photos.is_dir():
         parser.error(f"no such folder: {args.photos}")
     if args.out.resolve().is_relative_to(args.photos.resolve()):
         parser.error("the output folder must be outside the photos folder")
+    if args.reference and not args.soften:
+        parser.error("--reference needs --soften")
+    references = [f for f in sorted(args.reference.rglob("*"))
+                  if f.suffix.lower() in {".jpg", ".jpeg"}] if args.reference else []
+    if args.reference and not references:
+        parser.error(f"no JPEG photos in {args.reference}")
 
     import torch
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = load_generator(args.cache, device)
-    done, failed = convert_folder(args.photos, args.out,
-                                  lambda img: to_night(model, img, device),
-                                  args.width, args.height)
+    rng = np.random.default_rng(args.seed)
+
+    def convert(img):
+        night = to_night(model, img, device)
+        if not args.soften:
+            return night
+        reference = None
+        if references:
+            with Image.open(references[rng.integers(len(references))]) as photo:
+                photo.draft("RGB", (800, 800))
+                reference = photo.convert("RGB")
+        return soften_night(img, night, rng, reference)
+
+    done, failed = convert_folder(args.photos, args.out, convert, args.width, args.height,
+                                  tag="softnight" if args.soften else "night")
     print(f"converted {done}, failed {failed}, on {device}: {args.out}")
     return 1 if failed else 0
 

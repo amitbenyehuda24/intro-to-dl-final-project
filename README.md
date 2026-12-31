@@ -205,30 +205,89 @@ python src/find_blurry.py photos/ blurry.csv
 Scores every photo and marks motion-blurred ones as `blurry`; it deletes nothing.
 Look at the marked photos before removing them. Raise `--threshold` to flag more.
 
-## Night versions of day photos (training only)
+## Augmentations (training only)
+
+Never change validation or test photos.
+
+### Night versions of day photos
 
 ```
 python src/augment_night.py data/train_day data/train_night
+python src/augment_night.py data/train_day data/train_softnight --soften --reference data/train_night_real
 ```
 
 Turns day photos into night photos with a day-to-night GAN made for recognising
 places ([Dark Side Augmentation](https://github.com/mohwald/gandtr), ICCV 2023).
-Copies keep the GPS label, heading and capture time. Never convert validation or
-test photos. The first run downloads 45 MB, so run it once on a node with internet.
+Copies keep the GPS label, heading and capture time. The first run downloads
+45 MB, so run it once on a node with internet.
 
-**Checked on our photos (30 Dec 2026): no gain so far, keep it out of the main model.**
-300 day photos of the central block for training, tested on 200 real night photos,
-frozen DINOv2 ViT-B/14 features. Median error; "MLP" is a small trained head, 8 seeds.
+The GAN sometimes paints umbrellas and trees as lamps. `--soften` gives colourful
+objects their own colour and a plain darkening, and keeps the light on walls and
+windows. `--reference` moves the brightness towards our real night photos; use
+training photos only, as JPEG. Very dark trees can still glow a little.
 
-| training photos | kNN (k=5) | MLP |
+**It helps when the search itself is trained on it.** Idan's run of 31 Dec 2026,
+day photos only for training and storage, 1,432 real evening photos as queries:
+
+| method | average error | within 10 m |
 |---|---|---|
-| day only | 10.9 m | 15.8 m |
-| day + simple darkening | 10.4 m | 16.0 m |
-| day + night versions (CycleGAN) | 11.2 m | 17.0 m |
-| day + night versions (HED-N-GAN, this script) | 12.9 m | 17.6 m |
-| day + real night photos from other dates | 13.8 m | 21.0 m |
+| no training, no augmentation | 7.5 m | 81% |
+| changed copies added to the stored photos | 7.5-7.6 m | 81-82% |
+| search trained without augmentation | 9.0 m | 77% |
+| search trained with crop, colour and blur | 9.5 m | 77% |
+| search trained with the same plus night versions | 6.9 m | 84% |
 
-The first three kNN rows do not differ reliably. The last row is probably worse
-because each night session covered different spots, so "dark" hints at the wrong
-place; night photos are needed in every area. Fine-tuning the backbone on the
-night versions, which is what the paper does, has not been tried.
+With frozen features it does not help (30 Dec, 300 day photos, 200 night queries,
+median error 10.9 m without and 12.9 m with night versions), which agrees with the
+second row.
+
+### Light, weather and camera
+
+`src/augment.py` changes photos while training, or writes changed copies:
+
+```python
+from augment import Augment
+aug = Augment({"overcast": 0.3, "exposure": 0.3})
+img = aug(img, rng)  # PIL image, numpy.random.default_rng(seed)
+```
+
+```
+python src/augment.py data/train_day data/train_overcast --kinds overcast
+```
+
+| kind | for | what it does |
+|---|---|---|
+| `exposure` | day | darker or brighter by up to about one stop |
+| `white_balance` | day | colder or warmer light |
+| `overcast` | day | grey sky, weaker shadows, less colour |
+| `low_sun` | day | warm light, deeper shadows |
+| `cast_shadow` | day | soft-edged shadow over part of the photo |
+| `night_exposure` | real night | shorter or longer exposure, with noise |
+| `lamp_colour` | real night | lamps from orange to cold white |
+| `lamp_glare` | real night | halos around lamps |
+| `occlude` | both | covers small areas, as people and umbrellas do |
+| `camera` | both | slight blur and sensor noise |
+
+There is no flip, rotation or strong crop: they show a place that does not exist
+or change the apparent position.
+
+### Runs to compare
+
+Only the night versions without `--soften` have been measured in a trained search.
+A small head trained on frozen features (300 day photos, CPU) did not reproduce that
+gain, so it cannot rank the other kinds. Train the search once per row, change one
+thing at a time, and test on evening and on day photos from days left out:
+
+| run | training photos |
+|---|---|
+| A | day + night versions (the 6.9 m run) |
+| B | day + `--soften` night versions |
+| C | day + `--soften --reference` night versions |
+| D | A + `overcast` |
+| E | A + `exposure` |
+| F | A + `low_sun` and `cast_shadow` |
+| G | A + `occlude` |
+| H | A + real night photos |
+| I | H + `night_exposure`, `lamp_colour` and `lamp_glare` on the real night photos |
+
+Then combine only the kinds that beat A.
