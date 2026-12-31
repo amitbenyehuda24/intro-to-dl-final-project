@@ -75,3 +75,30 @@ def test_command_keeps_the_gps_label(tmp_path):
     b = extract_gps.read_image(out / "IMG_1_jpg_exposure_overcast.jpg", out)
     for key in ("lat", "lon", "img_direction_deg", "datetime"):
         assert a[key] == b[key], key
+
+
+def test_tilt_does_not_zoom_or_leave_black_corners():
+    x = np.full((400, 300, 3), 200, np.uint8)
+    x[150:250, 100:200] = 90  # a 100 x 100 square
+    for seed in range(10):
+        out = np.asarray(augment.tilt(Image.fromarray(x), np.random.default_rng(seed)))
+        assert out[[0, 0, -1, -1], [0, -1, 0, -1]].min() > 190
+        assert abs((out[..., 0] < 145).sum() - 100 * 100) < 500
+
+
+def test_motion_blur_keeps_the_light_and_smears_a_lamp():
+    x = np.zeros((400, 300, 3), np.uint8)
+    x[198:202, 148:152] = 255
+    out = np.asarray(augment.motion_blur(Image.fromarray(x), np.random.default_rng(1)), float) / 255
+    assert (out[..., 0] > 0.05).sum() > 1.5 * 16
+    assert (out ** 2.2).sum() == pytest.approx(3 * 16, rel=0.1)
+
+
+def test_dusk_is_dim_blue_with_lamps():
+    night = np.full((384, 288, 3), 8, np.uint8)
+    night[150:180, 20:60] = 230
+    out = augment.dusk(scene(), Image.fromarray(night), np.random.default_rng(0))
+    sky = mean(out, slice(20, 100), slice(None))
+    window = mean(out, slice(158, 172), slice(30, 50))
+    assert sky[2] > 1.5 * sky[0] and sky.mean() < 0.7 * np.mean(SKY)
+    assert window.mean() > 1.5 * mean(out, slice(158, 172), slice(200, 260)).mean()

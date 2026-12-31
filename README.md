@@ -214,6 +214,7 @@ Never change validation or test photos.
 ```
 python src/augment_night.py data/train_day data/train_night
 python src/augment_night.py data/train_day data/train_softnight --soften --reference data/train_night_real
+python src/augment_night.py data/train_day data/train_dusk --dusk
 ```
 
 Turns day photos into night photos with a day-to-night GAN made for recognising
@@ -225,6 +226,7 @@ The GAN sometimes paints umbrellas and trees as lamps. `--soften` gives colourfu
 objects their own colour and a plain darkening, and keeps the light on walls and
 windows. `--reference` moves the brightness towards our real night photos; use
 training photos only, as JPEG. Very dark trees can still glow a little.
+`--dusk` makes twilight instead: dim, slightly blue daylight plus the lamps.
 
 **It helps when the search itself is trained on it.** Idan's run of 31 Dec 2026,
 day photos only for training and storage, 1,432 real evening photos as queries:
@@ -265,11 +267,13 @@ python src/augment.py data/train_day data/train_overcast --kinds overcast
 | `night_exposure` | real night | shorter or longer exposure, with noise |
 | `lamp_colour` | real night | lamps from orange to cold white |
 | `lamp_glare` | real night | halos around lamps |
+| `motion_blur` | real night | smear in one direction, from a hand that moved |
+| `tilt` | both | phone held crooked: roll up to 5 degrees, up or down up to 4, no zoom |
 | `occlude` | both | covers small areas, as people and umbrellas do |
 | `camera` | both | slight blur and sensor noise |
 
-There is no flip, rotation or strong crop: they show a place that does not exist
-or change the apparent position.
+There is no flip, zoom or crop: they show a place that does not exist or change
+the apparent distance.
 
 ### Runs to compare
 
@@ -289,5 +293,8 @@ thing at a time, and test on evening and on day photos from days left out:
 | G | A + `occlude` |
 | H | A + real night photos |
 | I | H + `night_exposure`, `lamp_colour` and `lamp_glare` on the real night photos |
+| J | A + `--dusk` versions |
+| K | A + `tilt` |
+| L | H + `motion_blur` on the real night photos |
 
 Then combine only the kinds that beat A.

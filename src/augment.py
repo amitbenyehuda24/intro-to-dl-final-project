@@ -9,9 +9,10 @@ As files, one changed copy per photo, EXIF (GPS label) kept:
 
     python src/augment.py data/train_day data/train_overcast --kinds overcast
 
-Nothing here moves, flips or rotates the scene, so the GPS label stays correct.
+Nothing here flips, zooms or moves the scene, so the GPS label stays correct.
+tilt() only turns the camera a little on the spot.
 DAY kinds are for day photos. NIGHT kinds are for real night photos.
-soften_night() tames the output of augment_night.py. Try each kind as its own
+soften_night() and dusk() work on the output of augment_night.py. Try each kind as its own
 run before mixing them.
 """
 
@@ -149,6 +150,42 @@ def camera(img, rng):
     return Image.fromarray(np.clip(x + rng.normal(0, rng.uniform(1, 7), x.shape), 0, 255).astype(np.uint8))
 
 
+def tilt(img, rng):
+    """Phone held slightly crooked: roll up to 5 degrees, up or down up to 4.
+
+    Same scale, no zoom. The thin empty edges are filled by stretching the border pixels.
+    """
+    w, h = img.size
+    roll, pitch = np.radians(rng.uniform(-5, 5)), np.radians(rng.uniform(-4, 4))
+    focal = 0.72 * max(w, h)  # main phone camera, 26 mm equivalent
+    pad = int(0.15 * max(w, h))
+    padded = np.pad(np.asarray(img.convert("RGB")), ((pad, pad), (pad, pad), (0, 0)), mode="edge")
+    turn = np.array([[np.cos(roll), -np.sin(roll), 0], [np.sin(roll), np.cos(roll), 0], [0, 0, 1]])
+    nod = np.array([[1, 0, 0], [0, np.cos(pitch), -np.sin(pitch)], [0, np.sin(pitch), np.cos(pitch)]])
+    lens = np.array([[focal, 0, w / 2], [0, focal, h / 2], [0, 0, 1]])
+    shift = np.array([[1, 0, pad], [0, 1, pad], [0, 0, 1]])
+    m = shift @ lens @ nod @ turn @ np.linalg.inv(lens)  # output pixel to padded input pixel
+    return Image.fromarray(padded).transform((w, h), Image.Transform.PERSPECTIVE,
+                                             (m / m[2, 2]).ravel()[:8], Image.Resampling.BICUBIC)
+
+
+def motion_blur(img, rng):
+    """Real night photo, smeared in one direction by a hand that moved."""
+    x = _linear(img)
+    h, w = x.shape[:2]
+    length = max(w, h) * rng.uniform(0.006, 0.03)
+    angle = rng.uniform(0, np.pi)
+    steps = max(3, int(np.ceil(length)))
+    pad = int(length) + 2
+    padded = np.pad(x, ((pad, pad), (pad, pad), (0, 0)), mode="edge")
+    total = np.zeros_like(x)
+    for t in np.linspace(-0.5, 0.5, steps):
+        top = pad + round(t * length * np.sin(angle))
+        left = pad + round(t * length * np.cos(angle))
+        total += padded[top:top + h, left:left + w]
+    return _image(total / steps)
+
+
 def night_exposure(img, rng):
     """Real night photo, taken with a shorter or longer exposure, with its noise."""
     x = _shoulder(_linear(img) * 2 ** rng.uniform(-1.3, 1.0), 0.7)
@@ -204,8 +241,18 @@ def soften_night(day: Image.Image, night: Image.Image, rng, reference: Image.Ima
     return _image(_shoulder(luma[..., None] * tint))
 
 
-DAY = {f.__name__: f for f in (exposure, white_balance, overcast, low_sun, cast_shadow, occlude, camera)}
-NIGHT = {f.__name__: f for f in (night_exposure, lamp_colour, lamp_glare, occlude, camera)}
+def dusk(day: Image.Image, night: Image.Image, rng):
+    """Twilight: what is left of the daylight, dim and blue, plus the night lamps."""
+    soft = _linear(soften_night(day, night, rng))
+    x = _linear(day)
+    sky = sky_mask(x)[..., None]
+    tint = sky * np.array([0.6, 0.85, 1.6], np.float32) + (1 - sky) * np.array([0.85, 0.97, 1.2], np.float32)
+    left = x * tint * rng.uniform(0.03, 0.14) * (1 + sky)
+    return _image(_shoulder(left + soft * rng.uniform(1.0, 1.8)))
+
+
+DAY = {f.__name__: f for f in (exposure, white_balance, overcast, low_sun, cast_shadow, tilt, occlude, camera)}
+NIGHT = {f.__name__: f for f in (night_exposure, lamp_colour, lamp_glare, motion_blur, tilt, occlude, camera)}
 KINDS = {**DAY, **NIGHT}
 
 

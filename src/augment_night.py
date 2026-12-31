@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
 
-from augment import soften_night
+from augment import dusk, soften_night
 
 CODE_URL = ("https://raw.githubusercontent.com/mohwald/gandtr/HEAD/"
             "mdir/components/model/network/p2p_networks.py")
@@ -114,6 +114,8 @@ def main(argv=None) -> int:
     parser.add_argument("--cache", type=Path, default=Path.home() / ".cache" / "gandtr")
     parser.add_argument("--soften", action="store_true",
                         help="keep object colours and stop umbrellas and trees from glowing")
+    parser.add_argument("--dusk", action="store_true",
+                        help="twilight instead of full night: dim blue daylight plus the lamps")
     parser.add_argument("--reference", type=Path,
                         help="folder of real night TRAINING photos (JPEG) that set the brightness, with --soften")
     parser.add_argument("--seed", type=int, default=0)
@@ -122,6 +124,8 @@ def main(argv=None) -> int:
         parser.error(f"no such folder: {args.photos}")
     if args.out.resolve().is_relative_to(args.photos.resolve()):
         parser.error("the output folder must be outside the photos folder")
+    if args.dusk and args.soften:
+        parser.error("choose --dusk or --soften")
     if args.reference and not args.soften:
         parser.error("--reference needs --soften")
     references = [f for f in sorted(args.reference.rglob("*"))
@@ -136,6 +140,8 @@ def main(argv=None) -> int:
 
     def convert(img):
         night = to_night(model, img, device)
+        if args.dusk:
+            return dusk(img, night, rng)
         if not args.soften:
             return night
         reference = None
@@ -146,7 +152,7 @@ def main(argv=None) -> int:
         return soften_night(img, night, rng, reference)
 
     done, failed = convert_folder(args.photos, args.out, convert, args.width, args.height,
-                                  tag="softnight" if args.soften else "night")
+                                  tag="dusk" if args.dusk else "softnight" if args.soften else "night")
     print(f"converted {done}, failed {failed}, on {device}: {args.out}")
     return 1 if failed else 0
 
