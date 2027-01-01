@@ -181,6 +181,36 @@ assumes the photographer turned steadily in one direction.
 New training code should load data with `src/geo_data.py` and report through
 `src/metrics.py`, so that all runs are comparable.
 
+### Checking search results with matching points
+
+`src/rerank.py` takes the 20 or so stored photos that any search found, counts the
+points that really match, and corrects the position:
+
+```bash
+python src/rerank.py --candidates candidates.csv --labels data/labels.csv --photos data/campus_photos
+```
+
+`candidates.csv` has the columns `query,stored,score` (higher score is better), with
+paths as in `labels.csv`. List only stored photos from other dates than the query. It
+prints the error before and after, the misses fixed and the correct answers broken, and
+writes `runs/rerank/predictions.csv`. To use it inside `predict_gps`, see the top of the file.
+
+Pilot of 1 Jan 2027: 630 stored photos, 220 test photos, frozen DINOv2 search. For the
+135 test photos that have a stored photo from another date within 7 m and 35 degrees:
+
+| method | median error | within 10 m |
+|---|---|---|
+| search only | 17.0 m | 32% |
+| search + SIFT | 13.7-16.0 m | 36-39% |
+| search + DINOv2 patches | 14.0 m | 38% |
+| search + both | 11.0-11.4 m | 44-49% |
+
+The ranges are the pilot script and this packaged version, run on the same photos. This
+version fixed 21 of 92 misses and broke 4 of 43 correct answers. For the other 85 photos
+there is no clear gain. This search is much weaker than the team's model, so **the gain on
+top of that model is not known yet**. It takes about 3 seconds per photo on a laptop CPU,
+not counting the DINOv2 network.
+
 ## 3. Tests
 
 ```bash

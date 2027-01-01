@@ -10,6 +10,9 @@ numpy>=1.26
 pandas>=2.0
 matplotlib>=3.7
 
+# point matching (src/rerank.py)
+opencv-python-headless>=4.10
+
 # tests (tests/)
 piexif>=1.1.3
 pytest>=7.0
